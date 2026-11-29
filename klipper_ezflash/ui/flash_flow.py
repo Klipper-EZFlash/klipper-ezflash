@@ -29,6 +29,7 @@ from .. import flash as flash_mod
 from .. import detect as detect_mod
 from ..fault import EZFException, AmbiguousCanUuidException
 from .flash_screen import FlashFlowScreen, CompletionScreen, StepStatus, _capture_output_to_log
+from .dialogs import HOME_TAG
 
 
 def _build_mcu_snippet(*, klipper_serial: Optional[str] = None, uart_serial: Optional[str] = None, can_uuid: Optional[str] = None) -> Optional[str]:
@@ -137,6 +138,15 @@ class FlashFlowMixin:
             except Exception:
                 pass
             return
+
+        # A resumed CAN session skips the board wizard (where a fresh
+        # flash is gated), and the host may have been power-cycled since
+        # — the adapter may not be enumerated or up yet. Checked before
+        # stopping Klipper; the session stays on disk if the user backs
+        # out, so it can be resumed again.
+        if resume_session is not None and chosen_if_type == "CAN":
+            if await self._require_host_can_interface() != "ok":
+                return
 
         if not await self.stop_services_for_flash(session):
             return
@@ -490,9 +500,12 @@ class FlashFlowMixin:
                         is_uart = "UART" in iface
 
                         if is_can_only:
-                            can_list = await asyncio.to_thread(detect_mod.list_can_interfaces)
+                            can_list, can_problems = await asyncio.to_thread(detect_mod.check_host_can_interfaces)
                             if not can_list:
-                                raise EZFException("No CAN network interfaces detected on host (e.g. can0).")
+                                raise EZFException(
+                                    "No usable CAN interface on the host:\n\n"
+                                    + "\n".join(f"  - {p}" for p in can_problems)
+                                )
                             settings = InterfaceSettings()
                             if settings.can_interface and settings.can_interface in can_list:
                                 chosen_can = settings.can_interface
@@ -796,6 +809,37 @@ class FlashFlowMixin:
                     return
         finally:
             self.pop_screen()
+
+    async def _require_host_can_interface(self) -> str:
+        """Gate for a CAN flash: the host must already have a CAN
+        interface that is up and healthy (a USB to CAN Bridge board
+        creates its own, so it doesn't need this). Checks once per call;
+        "Check again" re-runs it, there is no automatic polling.
+
+        Returns "ok", "back" or "home".
+        """
+        while True:
+            usable, problems = await asyncio.to_thread(detect_mod.check_host_can_interfaces)
+            if usable:
+                return "ok"
+            problem_list = "\n".join(f"  - {p}" for p in problems)
+            action = await self.button_menu(
+                choices=[("recheck", "Check again")],
+                message=(
+                    f"The host has no CAN interface ready for flashing:\n\n{problem_list}\n\n"
+                    "A CAN flash needs a CAN adapter connected to the host with its "
+                    "interface up (state ERROR-ACTIVE). Connect it or bring it up "
+                    "(Main Menu -> Prepare host OS for CAN can set up networking), "
+                    "then check again."
+                ),
+                title="No usable CAN interface",
+                cancel_label="Back",
+                home_label="Main menu",
+            )
+            if action == HOME_TAG:
+                return "home"
+            if action != "recheck":
+                return "back"
 
     async def stop_services_for_flash(self, session: SessionData) -> bool:
         """Offer to stop Klipper before touching any hardware for this 
