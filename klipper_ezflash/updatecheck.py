@@ -76,8 +76,15 @@ def _write_state(state: dict) -> None:
 
 
 def is_enabled() -> bool:
-    """The stored toggle (the env var is checked in check_for_update)."""
-    return bool(_read_state().get("enabled", True))
+    """The stored choice. Unanswered counts as off: nothing contacts the
+    network until the user has opted in (see needs_prompt)."""
+    return bool(_read_state().get("enabled", False))
+
+
+def needs_prompt() -> bool:
+    """True on an installer-managed install where the user hasn't yet been
+    asked whether to check for updates."""
+    return _managed_checkout() is not None and "enabled" not in _read_state()
 
 
 def set_enabled(value: bool) -> None:

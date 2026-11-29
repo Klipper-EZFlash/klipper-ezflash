@@ -145,6 +145,41 @@ class EZFlashApp(FlashFlowMixin, App):
         self._restart_after_exit = True
         self.exit()
 
+    async def _offer_update(self, info: updatecheck.UpdateInfo) -> None:
+        """Confirm, then apply the update. Main menu / settings only."""
+        prompt = Text("An update is available.\nWhat changed: ")
+        prompt.append_text(_changes_text(info))
+        prompt.append("\n\nUpdate now? EZFlash will restart.")
+        if await self.yesno(
+            prompt,
+            title="Update available",
+            yes_label="Update",
+            no_label="Later",
+        ):
+            await self._update_now()
+
+    async def ask_update_check_first_run(self) -> None:
+        """First launch on an installer-managed install: ask whether to check
+        for updates, then say where to change it. Nothing contacts the
+        network until the user has answered yes."""
+        if not updatecheck.needs_prompt():
+            return
+        enabled = await self.yesno(
+            "Would you like EZFlash to check for updates?\n\n"
+            "It checks GitHub about once a week, and never updates "
+            "without asking you first.",
+            title="Update checks",
+        )
+        updatecheck.set_enabled(bool(enabled))
+        await self.msgbox(
+            f"Update checks are {'on' if enabled else 'off'}.\n\n"
+            "You can change this any time in EZFlash settings > "
+            "Check for updates on startup.",
+            title="Update checks",
+        )
+        if enabled:
+            self._update_task = asyncio.create_task(self._run_update_check())
+
     # ---- katapult checkout check / clone -----------------------------
 
     async def check_katapult(self) -> None:
@@ -547,18 +582,9 @@ class EZFlashApp(FlashFlowMixin, App):
                 status, found = await asyncio.to_thread(updatecheck.check_now)
                 if status == "update":
                     self._update_info = found
-                    prompt = Text("An update is available.\nWhat changed: ")
-                    prompt.append_text(_changes_text(found))
-                    prompt.append("\n\nUpdate now? EZFlash will restart.")
-                    if await self.yesno(
-                        prompt,
-                        title="Update available",
-                        yes_label="Update",
-                        no_label="Later",
-                    ):
-                        await self._update_now()
-                        if self._restart_after_exit:
-                            return
+                    await self._offer_update(found)
+                    if self._restart_after_exit:
+                        return
                 elif status == "current":
                     await self.msgbox("EZFlash is up to date.", title="Updates")
                 else:
@@ -654,15 +680,12 @@ class EZFlashApp(FlashFlowMixin, App):
                 ("crash", "Intentionally crash"),
                 ("exit", "Exit"),
             ]
-            message = Text("What would you like to do?")
+            message = Text()
             info = self._update_info
             if info is not None:
-                message.append(
-                    "\n\nAn update is available. To install it, choose "
-                    "EZFlash settings > Check for updates.\nWhat changed: "
-                )
-                message.append_text(_changes_text(info))
-                message.append("\n(You can turn off this update check in the EZFlash settings menu.)")
+                choices.insert(0, ("update", "Update EZFlash now"))
+                message.append("An update is available.\n\n")
+            message.append("What would you like to do?")
             tag = await self.menu(
                 choices=choices,
                 title="Main Menu",
@@ -678,6 +701,11 @@ class EZFlashApp(FlashFlowMixin, App):
                 await self.prepare_can_host_menu()
             elif tag == "configureuart":
                 await self.configure_uart_host_menu()
+            elif tag == "update":
+                if self._update_info is not None:
+                    await self._offer_update(self._update_info)
+                    if self._restart_after_exit:
+                        return
             elif tag == "ezflash_settings":
                 await self.ezflash_settings_menu()
                 if self._restart_after_exit:
@@ -786,6 +814,7 @@ class EZFlashApp(FlashFlowMixin, App):
                     except Exception:
                         pass
 
+            await self.ask_update_check_first_run()
             await self.check_katapult()
             await self.menus()
         except Exception as e:
