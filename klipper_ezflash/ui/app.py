@@ -147,7 +147,7 @@ class EZFlashApp(FlashFlowMixin, App):
 
     async def _offer_update(self, info: updatecheck.UpdateInfo) -> None:
         """Confirm, then apply the update. Main menu / settings only."""
-        prompt = Text("An update is available.\nWhat changed: ")
+        prompt = Text("View the changes here: ")
         prompt.append_text(_changes_text(info))
         prompt.append("\n\nUpdate now? EZFlash will restart.")
         if await self.yesno(
