@@ -917,13 +917,13 @@ class FlashFlowMixin:
             except Exception:
                 constants = None
             info[uuid] = constants
-            if constants and constants.get("CANBUS_BRIDGE") and board is not None and board.can:
+            if constants and constants.get("CANBUS_BRIDGE") and board is not None and board.canbridge:
                 reserved = {
                     p.strip().upper()
                     for p in str(constants.get("RESERVE_PINS_CAN", "")).split(",")
                     if p.strip()
                 }
-                board_pins = {board.can.rx_pin.upper(), board.can.tx_pin.upper()}
+                board_pins = {board.canbridge.rx_pin.upper(), board.canbridge.tx_pin.upper()}
                 if reserved == board_pins:
                     matches.append(uuid)
 

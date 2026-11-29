@@ -6,7 +6,7 @@ import re
 from functools import cached_property, cache
 from os import PathLike
 from pathlib import Path
-from typing import Union, Optional, Dict, TextIO, List
+from typing import Optional, Dict, TextIO, List
 
 from jsonschema import Draft7Validator
 
@@ -299,8 +299,8 @@ class BoardDefinition(object):
     model: str
     variant: str
     mcu: "BoardMCUDefinition"
-    can: Union["BoardCANDefinition", str, None] = None
-    supports_canbridge: bool = False
+    can: Optional["BoardCANDefinition"] = None
+    canbridge: Optional["BoardCANDefinition"] = None
     usb: Optional[str] = None
     uart: Optional["BoardUARTDefinition"] = None
     status: Optional[str] = None
@@ -397,12 +397,10 @@ class BoardDefinition(object):
             opts["uart"] = BoardUARTDefinition.from_data(
                 {"tx_pin": rs232["tx"], "rx_pin": rs232["rx"]}
             )
-        if can := definition.get("can"):
-            opts["can"] = BoardCANDefinition.from_data(can)
-            opts['supports_canbridge'] = False
-        elif can := definition.get("CAN_Bridge"):
-            opts["can"] = BoardCANDefinition.from_data(can)
-            opts['supports_canbridge'] = True
+        if can_data := definition.get("can"):
+            opts["can"] = BoardCANDefinition.from_data(can_data)
+        if bridge_data := definition.get("CAN_Bridge"):
+            opts["canbridge"] = BoardCANDefinition.from_data(bridge_data)
         if (status := definition.get("status")) is not None:
             opts["status"] = status
         if (startup_pins := definition.get("startup_pins")) is not None:
@@ -419,17 +417,35 @@ class BoardDefinition(object):
             opts["external_can_transceiver"] = True
         return cls(**opts)
 
+    @property
+    def supports_usb(self) -> bool:
+        return self.usb is not None
+
+    @property
+    def supports_uart(self) -> bool:
+        return self.uart is not None
+
+    @property
+    def supports_can(self) -> bool:
+        return self.can is not None
+
+    @property
+    def supports_canbridge(self) -> bool:
+        return self.canbridge is not None
+
     @cached_property
     def interfaces(self):
+        # Flag-driven: the supports_* flags decide what is offered; the pin
+        # definitions (usb, uart, can, canbridge) only supply pins.
         interfaces = []
-        if self.usb is not None:
+        if self.supports_usb:
             interfaces.append(BoardInterfaceDefinition.usb(self.usb))
-        if self.uart:
+        if self.supports_uart:
             interfaces.append(self.uart.as_interface())
-        if self.can:
+        if self.supports_can:
             interfaces.append(self.can.as_interface())
-            if self.supports_canbridge:
-                interfaces.append(BoardInterfaceDefinition.canbridge(self.can.tx_pin, self.can.rx_pin))
+        if self.supports_canbridge:
+            interfaces.append(BoardInterfaceDefinition.canbridge(self.canbridge.tx_pin, self.canbridge.rx_pin))
         return interfaces
 
     def pretty(self, indent=0):
