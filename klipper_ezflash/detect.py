@@ -477,6 +477,47 @@ def list_can_interfaces() -> List[str]:
     return sorted(out)
 
 
+def can_interface_readiness_error(name: str) -> Optional[str]:
+    """Return why host CAN interface `name` is not ready, or None if it is.
+
+    Requires the link to be administratively UP. Physical CAN controllers
+    must also report ERROR-ACTIVE; virtual interfaces may omit a controller
+    state and therefore require only UP. Operstate is ignored because CAN
+    interfaces may report state UNKNOWN while healthy.
+    """
+    try:
+        out = run_captured(["ip", "-details", "link", "show", name], timeout=5)
+    except Exception as e:
+        return f"{name}: could not query link state ({e})"
+    flags = re.search(r"<([^>]*)>", out)
+    if not flags or "UP" not in flags.group(1).split(","):
+        return f"{name}: link is down"
+    # vcan/slcan interfaces may not have a "can state" line; this is handled by the logic below.
+    state = re.search(r"can state\s+(\S+)", out)
+    if state and state.group(1) != "ERROR-ACTIVE":
+        return f"{name}: controller state is {state.group(1)} (needs ERROR-ACTIVE)"
+    return None
+
+
+def check_host_can_interfaces() -> Tuple[List[str], List[str]]:
+    """Returns (usable, problems). `usable` is every CAN interface that is
+    ready for a flash; `problems` explains each one that isn't, or says
+    that none exist at all.
+    """
+    names = list_can_interfaces()
+    if not names:
+        return [], ["No CAN network interface (e.g. can0) found on this host"]
+    usable: List[str] = []
+    problems: List[str] = []
+    for n in names:
+        reason = can_interface_readiness_error(n)
+        if reason:
+            problems.append(reason)
+        else:
+            usable.append(n)
+    return usable, problems
+
+
 def wait_for_new_can_interface(
     known: Iterable[str],
     timeout: float = 15.0,

@@ -408,6 +408,14 @@ class EZFlashApp(FlashFlowMixin, App):
                 if tag == HOME_TAG:
                     return None
                 if tag == "begin":
+                    # A CAN-only flash needs a ready host CAN interface (a USB
+                    # to CAN Bridge board creates its own, so it's exempt).
+                    if chosen_if_type == "CAN":
+                        outcome = await self._require_host_can_interface()
+                        if outcome == "home":
+                            return None
+                        if outcome == "back":
+                            continue  # step is still STEP_CONFIRM
                     # Host CAN networking check runs only now, after the
                     # user has committed — not while merely browsing a
                     # board's info or picking an interface.
